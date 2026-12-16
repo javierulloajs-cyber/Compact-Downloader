@@ -1,10 +1,9 @@
 use eframe::egui::{self, Color32, FontFamily, FontId, TextStyle};
-use std::process::Command;
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
 
-mod url;
-use url::*;
+mod features;
+use features::*;
 
 enum DownloadStatus {
     Idle,
@@ -13,9 +12,10 @@ enum DownloadStatus {
 }
 
 struct MiApp {
-    url: url::URL,
+    url: features::URL,
     status: DownloadStatus,
     rx: Option<Receiver<Result<(), String>>>,
+    mode: String,
 }
 
 impl Default for MiApp {
@@ -24,6 +24,7 @@ impl Default for MiApp {
             url: URL::default(),
             status: DownloadStatus::Idle,
             rx: None,
+            mode: "mp3".to_string()
         }
     }
 }
@@ -39,10 +40,19 @@ impl MiApp {
         self.rx = Some(rx);
         self.status = DownloadStatus::Downloading;
 
-        thread::spawn(move || {
-            let result = run_yt_dlp(&dir);
-            let _ = tx.send(result);
-        });
+        if self.mode == "mp4".to_string() {
+            thread::spawn(move || {
+                let result = run_yt_dlp(&dir);
+                let _ = tx.send(result);
+            });
+        } else if self.mode == "mp3".to_string() {
+            thread::spawn(move || {
+                let result = run_yt_dlp_mode_mp3(&dir);
+                let _ = tx.send(result);
+            });
+        } else {
+            println!("ALERTA: modo no valido.")
+        }
     }
 
     fn poll_download(&mut self, ctx: &egui::Context) {
@@ -56,40 +66,6 @@ impl MiApp {
     }
 }
 
-fn run_yt_dlp(dir: &str) -> Result<(), String> {
-    #[cfg(target_os = "windows")]
-    let output = Command::new("cmd")
-        .args([
-            "/C",
-            "yt-dlp",
-            "-f",
-            "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b",
-            "--merge-output-format",
-            "mp4",
-            dir,
-        ])
-        .output();
-
-    #[cfg(not(target_os = "windows"))]
-    let output = Command::new("yt-dlp")
-        .args([
-            "-f",
-            "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b",
-            "--merge-output-format",
-            "mp4",
-            dir,
-        ])
-        .output();
-
-    match output {
-        Ok(out) if out.status.success() => Ok(()),
-        Ok(out) => {
-            Err("Finalizado con posibles errores".to_string())
-        },
-        Err(e) => Err(format!("No se pudo ejecutar yt-dlp: {e}")),
-    }
-}
-
 impl eframe::App for MiApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.poll_download(ctx);
@@ -100,12 +76,36 @@ impl eframe::App for MiApp {
 
             ui.horizontal(|ui| {
                 ui.label("URL:");
-                ui.text_edit_singleline(&mut self.url.direction);
+                ui.add_space(6.0);
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.url.direction)
+                        .hint_text(format!("Link del {}...", self.mode))
+                        .desired_width(f32::INFINITY),
+                );
+            });
+
+
+            // Si esta variable es true, inabilitará los botones
+            let is_downloading = matches!(self.status, DownloadStatus::Downloading);
+
+            ui.add_space(10.0);
+            // Cambios de modo de descarga
+
+            ui.horizontal(|ui| {
+                if ui
+                    .add_enabled(!is_downloading, egui::Button::new("MP3"))
+                    .clicked() {
+                    self.mode = "mp3".to_string();
+                }
+                if ui
+                    .add_enabled(!is_downloading, egui::Button::new("MP4"))
+                    .clicked() {
+                    self.mode = "mp4".to_string();
+                }
             });
 
             ui.add_space(8.0);
 
-            let is_downloading = matches!(self.status, DownloadStatus::Downloading);
             if ui
                 .add_enabled(!is_downloading, egui::Button::new("Download"))
                 .clicked()
@@ -167,7 +167,7 @@ fn aplicar_colores(ctx: &egui::Context) {
 }
 
 fn main() -> eframe::Result<()> {
-    let options = eframe::NativeOptions {
+    let options: eframe::NativeOptions = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default().with_inner_size([520.0, 220.0]),
         ..Default::default()
     };

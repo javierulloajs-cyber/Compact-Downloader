@@ -1,5 +1,5 @@
 [package]
-name = "descargador_ui"
+name = "compact_downloader"
 version = "0.1.0"
 edition = "2021"
 
